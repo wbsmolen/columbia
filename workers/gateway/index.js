@@ -29,8 +29,20 @@ async function relayAuthorized(request, env) {
   return diff === 0
 }
 
+const hosts = (list) => new Set((list || '').split(',').map((h) => h.trim()).filter(Boolean))
+
+// Authorities served by a Worker on this account, reached over a service binding
+// rather than the public internet: the commons cache, and the analytics ingest
+// (whose events then arrive without the client's IP). GATEWAY_INGEST_SECRET tells
+// the ingest a request came through here.
+function internalTarget(authority, env) {
+  if (env.COMMONS && hosts(env.COMMONS_HOSTS).has(authority)) return { name: 'commons', service: env.COMMONS }
+  if (env.INGEST && hosts(env.INGEST_HOSTS).has(authority)) return { name: 'ingest', service: env.INGEST, secret: env.GATEWAY_INGEST_SECRET }
+  return null
+}
+
 async function targetResponse(req, env) {
-  const allowed = new Set((env.ALLOWED_TARGET_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean))
+  const allowed = hosts(env.ALLOWED_TARGET_ORIGINS)
   if (allowed.size && !allowed.has(req.authority)) return { error: FORBIDDEN, reason: 'forbidden' }
   let scheme = req.scheme || 'https', host = req.authority
   const rewrites = env.TARGET_REWRITES ? JSON.parse(env.TARGET_REWRITES) : null
@@ -39,11 +51,17 @@ async function targetResponse(req, env) {
   for (const [name, value] of req.headers) if (!HOP.has(name.toLowerCase())) headers.append(name, value)
   const init = { method: req.method, headers, redirect: 'follow', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) }
   if (req.body.length && req.method !== 'GET' && req.method !== 'HEAD') init.body = req.body
-  const commonsHosts = new Set((env.COMMONS_HOSTS || '').split(',').map((h) => h.trim()).filter(Boolean))
+  const binding = internalTarget(req.authority, env)
+  if (binding) {
+    // An internal service learns nothing about the client from its own headers:
+    // platform and relay headers the client could have sealed in are dropped.
+    for (const name of [...headers.keys()]) if (/^(cf-|x-azure-|x-columbia-|x-forwarded-|x-real-ip)/.test(name)) headers.delete(name)
+    if (binding.secret) headers.set('x-columbia-gateway-auth', binding.secret)
+  }
   let resp
   try {
-    resp = commonsHosts.has(req.authority) && env.COMMONS
-      ? await env.COMMONS.fetch(`https://commons.internal${req.path}`, init)
+    resp = binding
+      ? await binding.service.fetch(`https://${binding.name}.internal${req.path}`, init)
       : await fetch(`${scheme}://${host}${req.path}`, init)
   } catch (e) {
     return { error: INTERNAL, reason: 'upstream_error', code: e?.name }

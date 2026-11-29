@@ -2,6 +2,8 @@
 // GET /health, GET /ohttp-configs (passthrough), POST /relay forwarded to the
 // gateway Worker through a service binding. The relay sees the client's IP but
 // never the plaintext; the gateway sees the plaintext but never the IP.
+import { clientAuth, pruneSpent } from '../shared/client-auth.js'
+
 const MAX_BODY = 65536
 const MAX_RESP_BYTES = 5000000
 const GW_TIMEOUT_MS = 15000
@@ -64,7 +66,7 @@ async function viaEgressOrNull(env, request, path, init, route) {
   return null
 }
 
-async function forward(env, path, init, route, start, request) {
+async function forward(env, path, init, route, start, request, extra = {}) {
   let resp
   try {
     if (env.EGRESS_RELAY_ORIGIN && request && Date.now() >= egressDownUntil) {
@@ -85,7 +87,7 @@ async function forward(env, path, init, route, start, request) {
   const ct = resp.headers.get('content-type'), cc = resp.headers.get('cache-control')
   if (ct) headers['content-type'] = ct
   if (cc && route === '/ohttp-configs') headers['cache-control'] = cc
-  log({ route, status: resp.status, durationMs: Date.now() - start })
+  log({ route, status: resp.status, ...extra, durationMs: Date.now() - start })
   return new Response(body, { status: resp.status, headers })
 }
 
@@ -118,10 +120,20 @@ export default {
       log({ route: '/relay', status: 413, reason: 'request_too_large', durationMs: Date.now() - start })
       return new Response(null, { status: 413 })
     }
+    // After the size checks, so an oversized request never burns its token.
+    const { refuse, auth, marked } = await clientAuth(request, env)
+    if (refuse) {
+      log({ route: '/relay', status: 401, reason: 'client_auth', auth, marked, durationMs: Date.now() - start })
+      return new Response(null, { status: 401 })
+    }
     const headers = { 'content-type': 'message/ohttp-req' }
     if (env.RELAY_GATEWAY_SECRET) headers['x-columbia-relay-auth'] = env.RELAY_GATEWAY_SECRET
-    const resp = await forward(env, '/gateway', { method: 'POST', headers, body }, '/relay', start, request)
+    const resp = await forward(env, '/gateway', { method: 'POST', headers, body }, '/relay', start, request, { auth, marked })
     if (resp.status === 200) return new Response(resp.body, { status: 200, headers: { 'content-type': 'message/ohttp-res' } })
     return resp
+  },
+  // Spent-token records outlive every token they could match by a margin; drop older ones.
+  async scheduled(controller, env) {
+    if (env.SPENT_DB) await pruneSpent(env.SPENT_DB)
   }
 }

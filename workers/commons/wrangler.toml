@@ -15,6 +15,11 @@ COMMONS_SWR_MS = "1500000"
 [observability]
 enabled = true
 
+# Invocation logs would record request headers, including the client IP; only
+# the Worker's own IP-free console lines are kept.
+[observability.logs]
+invocation_logs = false
+
 # The shared tier: one copy per read for every isolate and colo (see index.js).
 [[kv_namespaces]]
 binding = "COMMONS_KV"

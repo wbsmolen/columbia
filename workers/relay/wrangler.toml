@@ -6,10 +6,29 @@ preview_urls = false
 
 [vars]
 TRUSTED_CLIENT_IP_HEADER = "x-azure-socketip"
+# Client-auth stage (../shared/client-auth.js): off | observe | marked | enforce.
+CLIENT_AUTH_MODE = "off"
+# For `marked`: the fixed User-Agent your token-capable clients send.
+# MARKED_CLIENT_UA = "ExampleApp"
 
 [[services]]
 binding = "GATEWAY"
 service = "columbia-gateway"
+
+# Token verification reads the issuer's public epoch keys (GET /issuer-keys) here.
+[[services]]
+binding = "ISSUER"
+service = "columbia-issuer"
+
+# Spent-token nullifiers (SHA-256 of a token signature; no identity), in their own
+# table, created on first use. The issuer's database works.
+[[d1_databases]]
+binding = "SPENT_DB"
+database_name = "columbia-issuer-state"
+database_id = "00000000-0000-0000-0000-000000000000" # set in your deploy config
+
+[triggers]
+crons = ["41 4 * * *"]
 
 [[ratelimits]]
 name = "RELAY_RATE_LIMITER"
@@ -18,3 +37,8 @@ simple = { limit = 120, period = 60 }
 
 [observability]
 enabled = true
+
+# Invocation logs would record request headers, including the client IP; only
+# the Worker's own IP-free console lines are kept.
+[observability.logs]
+invocation_logs = false
