@@ -10,9 +10,23 @@ OHTTP_CONFIG_HEX = "80002050b83a3321de19b0e1d906dc5dde83efbde71a05245b7d3ff8c614
 ALLOWED_TARGET_ORIGINS = "commons.example.com,oauth.reddit.com,matrix.redditspace.com"
 COMMONS_HOSTS = "commons.example.com"
 
+# Optional: hosts served by another Worker on the account over the INGEST binding
+# (see README, "Bindings"). Add each to ALLOWED_TARGET_ORIGINS too.
+# INGEST_HOSTS = "ingest.example.com"
+
 [[services]]
 binding = "COMMONS"
 service = "columbia-commons"
 
+# Optional, with INGEST_HOSTS; the secret GATEWAY_INGEST_SECRET goes with it.
+# [[services]]
+# binding = "INGEST"
+# service = "<your ingest Worker>"
+
 [observability]
 enabled = true
+
+# Invocation logs would record request headers, including the client IP; only
+# the Worker's own IP-free console lines are kept.
+[observability.logs]
+invocation_logs = false

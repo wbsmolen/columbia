@@ -95,12 +95,12 @@ The same four components also run on Cloudflare Workers from [`workers/`](./work
 
 | Worker | Directory | What it does |
 |---|---|---|
-| `columbia-relay` | [`workers/relay/`](./workers/relay) | `POST /relay` and `GET /ohttp-configs`. Forwards the sealed body to the gateway with no client headers, and applies a per-IP rate limit (`RELAY_RATE_LIMITER`, 120 a minute) |
+| `columbia-relay` | [`workers/relay/`](./workers/relay) | `POST /relay` and `GET /ohttp-configs`. Forwards the sealed body to the gateway with no client headers, applies a per-IP rate limit (`RELAY_RATE_LIMITER`, 120 a minute), and verifies client tokens in stages (`CLIENT_AUTH_MODE`, below) |
 | `columbia-gateway` | [`workers/gateway/`](./workers/gateway) | Decapsulates, fetches the allowlisted target and seals the response. It has no public route (`workers_dev = false`) |
 | `columbia-commons` | [`workers/commons/`](./workers/commons) | The commons cache: `/v1/commons`, `/v1/comments`, `/v1/page`, `/v1/imgur` and `/v1/read/<path>`, with a per-isolate copy in front of a shared KV copy |
 | `columbia-issuer` | [`workers/issuer/`](./workers/issuer) | The token issuer (`/issuer-keys`, `/issue`). It imports `appattest.js`, `epoch-keys.js` and `state-store.js` from `token-issuer/` and keeps durable state in D1 |
 
-[`workers/shared/`](./workers/shared) holds the gateway's OHTTP and binary HTTP code.
+[`workers/shared/`](./workers/shared) holds the gateway's OHTTP and binary HTTP code and the relay's token check.
 
 **How they connect.** The relay reaches the gateway through a service binding (`GATEWAY`), and the gateway reaches commons through another (`COMMONS`) whenever a sealed request targets one of `COMMONS_HOSTS`. Neither hop goes over the public internet. The relay sees the client IP and ciphertext; the gateway sees plaintext and no IP. Putting all four Workers on one Cloudflare account puts them under one operator, though, so it validates the flow but doesn't give you the non-collusion property (see [SELFHOSTING.md](./SELFHOSTING.md#running-relay-and-gateway-as-separate-operators)).
 
@@ -110,16 +110,32 @@ The same four components also run on Cloudflare Workers from [`workers/`](./work
 - `ISSUER_DB` (issuer): a D1 database for registrations, assertion counters and quotas. The issuer creates its table on first use. The committed config sets `REQUIRE_DURABLE_STATE=1`, so without it the issuer fails every request instead of falling back to memory.
 - `RELAY_RATE_LIMITER` (relay): the per-IP rate limit, keyed on `cf-connecting-ip` (or `TRUSTED_CLIENT_IP_HEADER` on the `workers.dev` hostname a front door uses).
 - `GATEWAY` (relay) and `COMMONS` (gateway): the service bindings above.
+- `INGEST` (gateway): optional. A sealed request to one of `INGEST_HOSTS` goes to this Worker (for example a telemetry ingest) over the binding, with platform headers the client sealed in (`cf-*`, `x-azure-*`, `x-columbia-*`, `x-forwarded-*`) removed and `GATEWAY_INGEST_SECRET` added as `x-columbia-gateway-auth`, so the target can tell gateway traffic, which carries no client IP, from public traffic.
+- `ISSUER` and `SPENT_DB` (relay): the issuer's public epoch keys (`GET /issuer-keys`) and a D1 database for spent-token records (`relay_spent_tokens`, created on first use, pruned daily by the relay's cron); the issuer's database works.
 
 **Configuration and secrets.** Plain settings are `[vars]` in each `wrangler.toml`. Anything secret or deployment-specific is a Worker secret, set with `wrangler secret put` and never written to the repo:
 
 - gateway: `OHTTP_SK_HEX`, the X25519 private key as hex. `OHTTP_KEY_ID` and `OHTTP_CONFIG_HEX` in `[vars]` are the matching public key config, served verbatim at `/ohttp-configs`. To keep the key a Go gateway already publishes, use the X25519 key it derives from its `SEED_SECRET_KEY` and that gateway's classical config bytes. The Worker publishes only that classical config; there is no `/ohttp-keys` or post-quantum config.
 - relay and gateway: optionally the same `RELAY_GATEWAY_SECRET` on both, so the gateway accepts only the relay.
+- gateway and the `INGEST` target: optionally the same `GATEWAY_INGEST_SECRET`.
 - relay, commons and issuer: optionally `REQUIRE_FDID`, the front-door lock. It applies only on the `workers.dev` hostnames (for the issuer, hosts ending in `FDID_GATED_HOST_SUFFIX`), so a custom domain such as `relay.example.com` serves clients directly.
 - commons: optionally `REDDIT_CLIENT_ID` and `REDDIT_CLIENT_SECRET`, Columbia's own upstream credential. Without them, misses use the app-level bearer the caller sends (`FORWARD_UPSTREAM_AUTH`).
 - issuer: `ISSUER_SIGNING_KEY`, `ISSUER_STATE_SALT`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, and `APPLE_APP_ATTEST_ROOT_CA_PEM_B64`. Reusing a `token-issuer` signing key keeps its key IDs.
 
 `ALLOWED_TARGET_ORIGINS` works as it does on the Go gateway, matching the exact host. Leaving it empty makes the gateway an open proxy. The committed `wrangler.toml` files are templates with placeholder IDs and example hosts. Copy each to `wrangler.deploy.toml` in the same folder (git ignores that name), set `ALLOWED_TARGET_ORIGINS`, `COMMONS_HOSTS` and the KV and D1 IDs there, and deploy from it. Keep deployment IDs and hostnames out of the committed files.
+
+**Client tokens.** The relay checks the anonymous tokens the issuer mints (`x-columbia-token`, see [`token-issuer/PROTOCOL.md`](./token-issuer/PROTOCOL.md)) offline against the issuer's epoch keys, and records each spend so a token works once. `CLIENT_AUTH_MODE` stages it so deployed clients keep working:
+
+| Mode | Behaviour |
+|---|---|
+| `off` | The header is never read |
+| `observe` | A presented token is verified and spent; nothing is refused. Logs carry `auth` (`absent`, `valid`, `invalid`, `replay`, `unavailable`) |
+| `marked` | As `observe`, but a client whose `User-Agent` equals `MARKED_CLIENT_UA` (one that resends a refused POST with a token) is refused `401` without a valid token |
+| `enforce` | Every `POST /relay` without a valid unspent token is refused `401` |
+
+The `401` comes before forwarding, so a client can resend the same request with a token. If the spend can't be recorded, or the issuer's keys were never readable, a token is let through: a D1 or issuer outage must not take the relay down.
+
+**Rotating the OHTTP key.** Clients pin the gateway's key config (typically its SHA-256, often with the bytes bundled), and the Worker gateway holds one key. A rotation therefore runs through a client release: generate the next key under a new key ID, ship a client that pins both configs and seals to the new one, teach the gateway to decapsulate either key ID, and retire the old key once no supported client uses it. Until then, a leaked key can't be swapped out without breaking pinned clients.
 
 **Deploying.** Deploy from a checkout, because the issuer Worker imports from `token-issuer/`:
 
