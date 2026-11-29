@@ -8,7 +8,7 @@ import commons from '../commons/index.js'
 const ctx = { waitUntil() {} }
 const realFetch = globalThis.fetch, realNow = Date.now
 afterEach(() => { Date.now = realNow; globalThis.fetch = realFetch })
-const read = (path) => commons.fetch(new Request(`https://commons.landerapp.xyz${path}`), {}, ctx)
+const read = (path) => commons.fetch(new Request(`https://commons.example.com${path}`), {}, ctx)
 const atom = { 'content-type': 'application/atom+xml' }
 
 test('a flight older than the fetch timeouts is not awaited', async () => {

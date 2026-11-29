@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy -c wrangler.deploy.toml"
   },
   "devDependencies": {
     "@cloudflare/blindrsa-ts": "0.4.6",

@@ -31,6 +31,9 @@ secrets.json
 key.pem
 cert.pem
 
+# Operator deploy configs: real IDs and hostnames, never committed.
+wrangler.deploy.toml
+
 # ── Node ──
 node_modules/
 npm-debug.log*

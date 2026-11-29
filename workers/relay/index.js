@@ -10,7 +10,7 @@ function log(fields) { console.log(JSON.stringify({ svc: 'relay', ...fields })) 
 
 function fdidAllowed(request, env) {
   // Azure Front Door reaches this Worker on its workers.dev hostname; only accept
-  // requests it forwards there. The landerapp.xyz custom domain serves apps directly.
+  // requests it forwards there. A custom domain serves apps directly.
   if (!env.REQUIRE_FDID || !new URL(request.url).hostname.endsWith('.workers.dev')) return true
   return request.headers.get('x-azure-fdid') === env.REQUIRE_FDID
 }

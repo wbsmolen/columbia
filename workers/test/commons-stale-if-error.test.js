@@ -20,8 +20,8 @@ beforeEach(() => {
 })
 afterEach(() => { Date.now = realNow; globalThis.fetch = realFetch })
 
-const own = (path) => commons.fetch(new Request(`https://commons.landerapp.xyz${path}`), {}, ctx)
-const viaEgress = (path) => commons.fetch(new Request(`https://commons.landerapp.xyz${path}`), { EGRESS_COMMONS_ORIGIN: 'https://egress.test' }, ctx)
+const own = (path) => commons.fetch(new Request(`https://commons.example.com${path}`), {}, ctx)
+const viaEgress = (path) => commons.fetch(new Request(`https://commons.example.com${path}`), { EGRESS_COMMONS_ORIGIN: 'https://egress.test' }, ctx)
 const atom = { 'content-type': 'application/atom+xml' }
 
 test('a refused Reddit read serves the last good copy, never one older than 6 h', async () => {

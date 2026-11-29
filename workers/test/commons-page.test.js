@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import commons from '../commons/index.js'
 
 const ctx = { waitUntil() {} }
-const get = (path, headers = {}) => commons.fetch(new Request(`https://commons.landerapp.xyz${path}`, { headers }), {}, ctx)
+const get = (path, headers = {}) => commons.fetch(new Request(`https://commons.example.com${path}`, { headers }), {}, ctx)
 
 test('a cursor page is fetched once under the page template and served to every reader', async () => {
   const realFetch = globalThis.fetch

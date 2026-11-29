@@ -18,9 +18,9 @@ enabled = true
 # The shared tier: one copy per read for every isolate and colo (see index.js).
 [[kv_namespaces]]
 binding = "COMMONS_KV"
-id = "48fce71bbd2b47d79298abacf5bc80f2"
+id = "00000000000000000000000000000000" # set in your deploy config
 
 # Optional, never in this file: Columbia's own Reddit credential, as secrets.
-#   npx wrangler secret put REDDIT_CLIENT_ID -c commons/wrangler.toml
-#   npx wrangler secret put REDDIT_CLIENT_SECRET -c commons/wrangler.toml   (web/script app only)
+#   npx wrangler secret put REDDIT_CLIENT_ID -c commons/wrangler.deploy.toml
+#   npx wrangler secret put REDDIT_CLIENT_SECRET -c commons/wrangler.deploy.toml   (web/script app only)
 # Without them, misses spend the caller's guest bearer, as before.

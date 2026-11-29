@@ -119,21 +119,21 @@ The same four components also run on Cloudflare Workers from [`workers/`](./work
 - commons: optionally `REDDIT_CLIENT_ID` and `REDDIT_CLIENT_SECRET`, Columbia's own upstream credential. Without them, misses use the app-level bearer the caller sends (`FORWARD_UPSTREAM_AUTH`).
 - issuer: `ISSUER_SIGNING_KEY`, `ISSUER_STATE_SALT`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, and `APPLE_APP_ATTEST_ROOT_CA_PEM_B64`. Reusing a `token-issuer` signing key keeps its key IDs.
 
-`ALLOWED_TARGET_ORIGINS` works as it does on the Go gateway, matching the exact host. Leaving it empty makes the gateway an open proxy. The committed configs carry the reference deployment's values. In your own copy, set `ALLOWED_TARGET_ORIGINS`, `COMMONS_HOSTS` and the KV and D1 IDs to yours.
+`ALLOWED_TARGET_ORIGINS` works as it does on the Go gateway, matching the exact host. Leaving it empty makes the gateway an open proxy. The committed `wrangler.toml` files are templates with placeholder IDs and example hosts. Copy each to `wrangler.deploy.toml` in the same folder (git ignores that name), set `ALLOWED_TARGET_ORIGINS`, `COMMONS_HOSTS` and the KV and D1 IDs there, and deploy from it. Keep deployment IDs and hostnames out of the committed files.
 
 **Deploying.** Deploy from a checkout, because the issuer Worker imports from `token-issuer/`:
 
 ```sh
 cd workers && npm ci && (cd issuer && npm ci)
 npx wrangler login
-npx wrangler kv namespace create COMMONS_KV       # put the id in commons/wrangler.toml
-npx wrangler d1 create columbia-issuer-state      # put the id in issuer/wrangler.toml
-npx wrangler secret put OHTTP_SK_HEX -c gateway/wrangler.toml
-npx wrangler secret put ISSUER_SIGNING_KEY -c issuer/wrangler.toml   # and the other issuer secrets
+npx wrangler kv namespace create COMMONS_KV       # put the id in commons/wrangler.deploy.toml
+npx wrangler d1 create columbia-issuer-state      # put the id in issuer/wrangler.deploy.toml
+npx wrangler secret put OHTTP_SK_HEX -c gateway/wrangler.deploy.toml
+npx wrangler secret put ISSUER_SIGNING_KEY -c issuer/wrangler.deploy.toml   # and the other issuer secrets
 npm run deploy
 ```
 
-`npm run deploy` runs the Workers tests, deploys commons, gateway and relay in that order so each service binding has a target, then tests and deploys the issuer. Attach custom domains (for example `relay.example.com`, `issuer.example.com`) in the Cloudflare dashboard. [`deploy/README.md`](./deploy/README.md) has more deployment notes, and [`deploy/oracle/`](./deploy/oracle/README.md) runs a separate egress origin the relay and commons Workers can use through `EGRESS_RELAY_ORIGIN` and `EGRESS_COMMONS_ORIGIN`.
+`npm run deploy` runs the Workers tests, deploys commons, gateway and relay in that order so each service binding has a target, then tests and deploys the issuer. Attach custom domains (for example `relay.example.com`, `issuer.example.com`) in the Cloudflare dashboard. [`deploy/README.md`](./deploy/README.md) has more deployment notes. The relay and commons Workers can also use a separate egress origin through `EGRESS_RELAY_ORIGIN` and `EGRESS_COMMONS_ORIGIN`.
 
 ---
 

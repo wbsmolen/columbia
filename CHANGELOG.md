@@ -14,7 +14,6 @@ Notable changes to Columbia. Published releases and their exact tags are listed 
 - The relay and commons Workers can hand upstream-bound work to an egress origin with its own IP addresses (`EGRESS_RELAY_ORIGIN`, `EGRESS_COMMONS_ORIGIN`), because the upstream rate-limits Cloudflare's shared egress IPs. They pass the front-door header and the real client IP, so per-IP rate limiting still applies at the origin. When the origin's commons answers its own JSON `502`, the Worker returns that same `502`.
 - When the egress origin is down, both Workers fall back to their own gateway and commons. The relay falls back only when a request provably never reached the origin's gateway (a connection error, a `502` or `503`, or a platform HTML error page), and never retries a POST that timed out, so a write is never sent twice. After a failure each isolate skips the origin for 60 seconds.
 - The Azure egress origins are removed from the committed relay and commons Worker configs, so the Workers serve from their own gateway and commons. The egress variables still work with any other origin.
-- `deploy/oracle/` runs the relay, gateway and commons on one Oracle Cloud Always Free VM behind Caddy, as an egress origin for the Workers. It covers OCI CLI provisioning, cloud-init, the compose stack, secrets kept outside the repo, a DNS-only record, and a cutover script with a canary check, automatic rollback and a dry-run mode.
 
 ### Commons
 
