@@ -19,7 +19,7 @@ test('upstream 404 answers 404; other upstream failures stay 502, no-store, no l
       ['/v1/comments?id=broken1&sort=best', 502],
       ['/v1/imgur?id=brokenalbum', 502],
     ]) {
-      const resp = await commons.fetch(new Request(`https://commons.landerapp.xyz${path}`), {}, ctx)
+      const resp = await commons.fetch(new Request(`https://commons.example.com${path}`), {}, ctx)
       assert.equal(resp.status, status, path)
       assert.equal(resp.headers.get('cache-control'), 'no-store', path)
       const body = await resp.text()

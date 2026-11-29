@@ -1,0 +1,2 @@
+# Test-only self-signed key for the 127.0.0.1 mock gateway in ohttp-relay/test.mjs.
+ohttp-relay/test.mjs:private-key:21

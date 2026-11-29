@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import relay, { egressUnavailable } from '../relay/index.js'
 
-const sealed = () => new Request('https://relay.landerapp.xyz/relay', {
+const sealed = () => new Request('https://relay.example.com/relay', {
   method: 'POST', headers: { 'content-type': 'message/ohttp-req' }, body: new Uint8Array([1, 2, 3]),
 })
 
