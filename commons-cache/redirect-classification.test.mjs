@@ -5,6 +5,12 @@ import commons from './server.js';
 const { redirectTargetClass, safeLogFields, fetchUpstream, getCachedFeed, server, cache } = commons;
 const requestedUrl = 'https://public.example.test/feed/sub/hot';
 
+// Only the server's own JSON log lines: the test reporter shares stdout and prints the
+// file path, which may itself contain "private" (a checkout under /private/tmp).
+const logLines = (captured) => captured.join('').split('\n').filter((line) => {
+  try { return JSON.parse(line)?.constructor === Object; } catch { return false; }
+});
+
 test('redirects are classified without returning a Location', () => {
   for (const [status, location, expected] of [
     [302, '/different/path?private=secret', 'same_origin'],
@@ -109,12 +115,12 @@ test('HTTP Commons response remains a fixed 502 while its log is classified', as
     assert.equal(response.headers['X-Cache'], 'MISS');
     assert.deepEqual(JSON.parse(response.body), { error: 'upstream unavailable' });
     assert.ok(!/169\.254|PRIVATE|private|secret|307/.test(JSON.stringify(response)));
-    const row = captured.map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    const row = logLines(captured).map((line) => JSON.parse(line))
       .find((line) => line?.route === '/v1/commons' && line.status === 502);
     assert.equal(row?.reason, 'redirect');
     assert.equal(row?.upstreamStatus, 307);
     assert.equal(row?.redirectTarget, 'unsafe_scheme');
-    assert.ok(!/169\.254|PRIVATE|private|secret/.test(captured.join('')));
+    assert.ok(!/169\.254|PRIVATE|private|secret/.test(logLines(captured).join('\n')));
   } finally {
     globalThis.fetch = originalFetch;
     process.stdout.write = originalWrite;
@@ -146,13 +152,13 @@ test('failed background revalidation is visible without changing a stale 200', a
     assert.equal(stale.cacheState, 'STALE');
     assert.equal(stale.body.toString(), 'cached public response');
     await new Promise((resolve) => setImmediate(resolve));
-    const row = captured.map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    const row = logLines(captured).map((line) => JSON.parse(line))
       .find((line) => line?.route === '/v1/commons' && line.phase === 'revalidate');
     assert.equal(row?.status, undefined, 'background failure is not a client 502');
     assert.equal(row?.reason, 'redirect');
     assert.equal(row?.upstreamStatus, 301);
     assert.equal(row?.redirectTarget, 'other_origin_https');
-    assert.ok(!/other\.example|PRIVATE|private|secret/.test(captured.join('')));
+    assert.ok(!/other\.example|PRIVATE|private|secret/.test(logLines(captured).join('\n')));
   } finally {
     cache.delete(cacheKey);
     globalThis.fetch = originalFetch;
