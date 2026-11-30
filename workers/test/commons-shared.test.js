@@ -119,6 +119,10 @@ test('/v1/read shares any public read, keyed regardless of query order', async (
   assert.equal(reordered.headers.get('x-cache'), 'HIT')
   await get(w, {}, newCtx(), '/v1/read/api/morechildren?api_type=json&link_id=t3_abc&children=d1,d2,d3&sort=confidence&raw_json=1')
   assert.equal(calls[2].url, 'https://oauth.reddit.com/api/morechildren?api_type=json&children=d1%2Cd2%2Cd3&link_id=t3_abc&raw_json=1&sort=confidence')
+  // Global Popular: the app sends both region parameters; Reddit honours geo_filter for a bearer.
+  const global = await get(w, {}, newCtx(), '/v1/read/r/popular/hot?limit=25&sr_detail=true&g=GLOBAL&geo_filter=GLOBAL&raw_json=1')
+  assert.equal(global.status, 200)
+  assert.equal(calls[3].url, 'https://oauth.reddit.com/r/popular/hot?g=GLOBAL&geo_filter=GLOBAL&limit=25&raw_json=1&sr_detail=true')
   // Community info stays fresh for an hour, not 5 minutes.
   now += 30 * 60 * 1000
   assert.equal((await get(w, {}, newCtx(), '/v1/read/r/askreddit/about?raw_json=1')).headers.get('x-cache'), 'HIT')
@@ -126,7 +130,7 @@ test('/v1/read shares any public read, keyed regardless of query order', async (
     '/v1/read/r/pics/hot?limit=1&limit=2', '/v1/read/r/pics/hot?after=a%20b', '/v1/read/comments/abc/x']) {
     assert.equal((await get(w, {}, newCtx(), bad)).status, 400, bad)
   }
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
 })
 
 test('fresh=1 takes a copy up to 30 s old, else reads Reddit, and keeps the copy when refused', async () => {

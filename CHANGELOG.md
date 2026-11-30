@@ -2,6 +2,12 @@
 
 Notable changes to Columbia. Published releases and their exact tags are listed on [GitHub Releases](https://github.com/wbsmolen/columbia/releases).
 
+## Unreleased
+
+- Commons `/v1/read` accepts `geo_filter`, so a region-free r/popular read (`g=GLOBAL&geo_filter=GLOBAL`) is shared like any other read instead of being refused with `400`.
+- The relay can check issuer tokens in stages (`CLIENT_AUTH_MODE`: `off`, `observe`, `marked`, `enforce`); see `workers/shared/client-auth.js`. The gateway can hand analytics to an ingest service binding. Invocation logs are off on every Worker.
+- The committed `wrangler.toml` files are templates with placeholder IDs and hosts; deploys read a git-ignored `wrangler.deploy.toml`.
+
 ## v1.8.0 - 2026-11-21
 
 ### Cloudflare Workers
