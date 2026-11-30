@@ -28,7 +28,7 @@ const READ_PATHS = [
   /^\/api\/morechildren$/,
   /^\/subreddits\/popular$/,
 ]
-const READ_PARAMS = new Set(['limit', 'after', 'before', 'count', 'sr_detail', 'raw_json', 't', 'g', 'sort', 'comment', 'context', 'depth', 'api_type', 'link_id', 'children', 'limit_children', 'show'])
+const READ_PARAMS = new Set(['limit', 'after', 'before', 'count', 'sr_detail', 'raw_json', 't', 'g', 'geo_filter', 'sort', 'comment', 'context', 'depth', 'api_type', 'link_id', 'children', 'limit_children', 'show'])
 const READ_VALUE_RE = /^[A-Za-z0-9_,.-]{1,2000}$/
 // Community info, rules and wiki pages change rarely.
 const SLOW_READ_RE = /\/about(\/rules)?$|\/wiki\/|^\/subreddits\//
