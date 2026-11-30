@@ -25,8 +25,8 @@ Legend: ✅ done, 🟡 partial, ⬜ not started, 💲 has a recurring cost, 🔗
 
 ## Remaining work
 
-### (a) Relay as a maintained edge worker, for global POPs ⬜🔗
-The two-operator split (see Working today) already gets identity and content into separate trust domains. What's still missing is a maintained relay for an edge-worker platform (Cloudflare Workers, Fastly Compute, etc.), operated independently with points of presence close to clients. Such a port must preserve bounded buffering, cancellation, authentication admission and atomic shared spend decisions; copying only the forwarding handler is insufficient.
+### (a) Relay as a maintained edge worker, for global POPs ✅ (one operator)
+`workers/relay` runs the relay on Cloudflare Workers with bounded buffering, cancellation, staged token admission (`CLIENT_AUTH_MODE`: off, observe, marked, enforce) and an atomic D1 spend store. The gateway, commons and issuer run there too (`workers/`). One account runs all of them, so this is a single operator: the relay and gateway are separate Workers joined by a service binding, not separate trust domains. Running the relay under a second, independent operator is still open.
 
 ### (b) Confidential-compute gateway on SEV-SNP ⬜🔗💲
 Run the gateway in an AMD SEV-SNP confidential VM so the host and operator cannot read gateway memory. That closes the gap where the operator could otherwise read decrypted content or the HPKE key out of the process. Confidential SKUs cost more and usually do not scale to zero, so budget the always-on floor accordingly.
@@ -44,9 +44,9 @@ Stop per-user key targeting, where a gateway hands one client a unique key to de
 The commons cache already emits CDN-ready headers. Put a CDN in front so public content is edge-cached globally and the cache tier only sees origin-shield traffic. It serves identical public content, so there's no per-user signal to leak.
 
 ### (g) Shared cache and token-state operations 🟡💲
-Each cache replica still has its own in-memory content store. A shared cache and distributed single-flight could improve hit-rate as replicas fan out; (f) may reduce that need.
+The Workers commons has a shared KV tier, a per-read single-flight and a budget governor for the shared upstream credential, so every isolate serves the same copy. The Node commons replicas still each keep their own in-memory store.
 
-Shared issuer and relay state are implemented as separate optional Azure Table adapters. Real-service acceptance covers atomic conflicts, replay prevention and ambiguous acknowledgments. Production provisioning, migration, older-client compatibility and real-device App Attest/registration-loss recovery remain separate rollout requirements. Keep an existing deployment's enforcement policy until those requirements are met.
+Shared issuer and relay state are implemented as separate optional Azure Table adapters, and as D1 databases in the Workers issuer and relay. Real-service acceptance covers atomic conflicts, replay prevention and ambiguous acknowledgments. Production provisioning, migration, older-client compatibility and real-device App Attest/registration-loss recovery remain separate rollout requirements. Keep an existing deployment's enforcement policy until those requirements are met.
 
 Spend rows deliberately have no automatic TTL or capacity eviction. Safe cleanup requires a permanent retirement fence for the actual signing-key material: aging an epoch number alone must not permit a reused key to revive a spent token. Operational retention, storage growth and safe retirement remain open work.
 
