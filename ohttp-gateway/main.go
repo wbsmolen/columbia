@@ -295,7 +295,7 @@ func main() {
 	httpHandler := FilteredHttpRequestHandler{
 		// Timeout bounds the WHOLE upstream exchange (connect + headers + body) so a
 		// stalled target can't pin a gateway worker forever.
-		client:         HTTPClientRequestHandler{client: &http.Client{Timeout: 30 * time.Second}},
+		client:         HTTPClientRequestHandler{client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: RedirectPolicy(allowedOrigins)}},
 		allowedOrigins: allowedOrigins,
 		targetRewrites: targetRewrites,
 		limiter:        limiter,

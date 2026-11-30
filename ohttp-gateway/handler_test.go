@@ -13,6 +13,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/chris-wood/ohttp-go"
@@ -99,5 +101,65 @@ func TestProtoHTTPHandlerBodyReadErrorYields500(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("body read failure yielded inner status %d, want %d", resp.StatusCode, http.StatusInternalServerError)
+	}
+}
+
+// A redirect is followed only to the host just fetched or to an allowed origin;
+// any other hop is never sent, and the client gets an inner 500.
+func TestRedirectOffAllowListIsRefused(t *testing.T) {
+	var offListHits int
+	offList := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		offListHits++
+		w.Write([]byte("<html>login</html>"))
+	}))
+	defer offList.Close()
+	var target *httptest.Server
+	target = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, offList.URL+"/login", http.StatusFound)
+		case "/same":
+			http.Redirect(w, r, "/ok", http.StatusMovedPermanently)
+		default:
+			w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer target.Close()
+
+	host := strings.TrimPrefix(target.URL, "http://")
+	allowed := map[string]bool{host: true}
+	handler := BinaryHTTPAppHandler{httpHandler: FilteredHttpRequestHandler{
+		client:         HTTPClientRequestHandler{client: &http.Client{CheckRedirect: RedirectPolicy(allowed)}},
+		allowedOrigins: allowed,
+	}}
+	status := func(path string) int {
+		httpRequest, err := http.NewRequest(http.MethodGet, target.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binaryRequest := ohttp.BinaryRequest(*httpRequest)
+		encoded, err := binaryRequest.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		respEnc, err := handler.Handle(encoded, (&MockMetricsFactory{}).Create(metricsEventGatewayRequest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := ohttp.UnmarshalBinaryResponse(respEnc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode
+	}
+
+	if got := status("/same"); got != http.StatusOK {
+		t.Fatalf("same-host redirect yielded %d, want 200", got)
+	}
+	if got := status("/away"); got != http.StatusInternalServerError {
+		t.Fatalf("off-list redirect yielded %d, want 500", got)
+	}
+	if offListHits != 0 {
+		t.Fatalf("off-list host was fetched %d times", offListHits)
 	}
 }

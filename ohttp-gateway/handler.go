@@ -318,6 +318,25 @@ func (h HTTPClientRequestHandler) Handle(req *http.Request, metrics Metrics) (*h
 	return h.client.Do(req)
 }
 
+// maxRedirects matches net/http's default.
+const maxRedirects = 10
+
+// RedirectPolicy holds every redirect hop to the allow list, not just the first
+// request: a hop to the host just fetched, or to an allowed origin, is followed;
+// any other is refused before it is sent, and the client gets the inner 500 that
+// any failed target request gets. A nil allow list allows every hop.
+func RedirectPolicy(allowedOrigins map[string]bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return errors.New("stopped after too many redirects")
+		}
+		if allowedOrigins == nil || allowedOrigins[req.URL.Host] || req.URL.Host == via[len(via)-1].URL.Host {
+			return nil
+		}
+		return errors.New("redirect target forbidden on gateway")
+	}
+}
+
 // FilteredHttpRequestHandler represents a HttpRequestHandler that restricts
 // outbound HTTP requests to an allowed set of targets.
 type FilteredHttpRequestHandler struct {

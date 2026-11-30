@@ -132,8 +132,8 @@ export default {
     if (resp.status === 200) return new Response(resp.body, { status: 200, headers: { 'content-type': 'message/ohttp-res' } })
     return resp
   },
-  // Spent-token records outlive every token they could match by a margin; drop older ones.
+  // Spend rows are dropped only for signing keys the issuer has retired (client-auth.js).
   async scheduled(controller, env) {
-    if (env.SPENT_DB) await pruneSpent(env.SPENT_DB)
+    if (env.SPENT_DB && env.ISSUER) await pruneSpent(env)
   }
 }

@@ -2,7 +2,8 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import relay from '../relay/index.js'
-import { resetKeyCache, pruneSpent, SPENT_RETENTION_MS } from '../shared/client-auth.js'
+import { DatabaseSync } from 'node:sqlite'
+import { resetKeyCache, resetTables, pruneSpent } from '../shared/client-auth.js'
 
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
 const b64url = (s) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -16,18 +17,15 @@ async function token(signer = pair.privateKey, keyId = KEY_ID) {
   return 'PrivateToken ' + b64url(JSON.stringify({ keyId, tokenInput: b64(input), signature: b64(signature) }))
 }
 
-// D1 stand-in: one table keyed by nullifier.
+// D1 stand-in: the same SQL, run by SQLite.
 function memoryDB() {
-  const rows = new Map()
-  return { rows, prepare(sql) {
+  const db = new DatabaseSync(':memory:')
+  return { db, prepare(sql) {
     let args = []
-    return { bind(...a) { args = a; return this }, async run() {
-      if (sql.startsWith('INSERT')) { const fresh = !rows.has(args[0]); if (fresh) rows.set(args[0], args[1]); return { meta: { changes: fresh ? 1 : 0 } } }
-      if (sql.startsWith('DELETE')) { for (const [k, at] of rows) if (at < args[0]) rows.delete(k); return { meta: {} } }
-      return { meta: {} }
-    } }
+    return { bind(...a) { args = a; return this }, async run() { return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } } } }
   } }
 }
+const spentRows = (d1) => { try { return d1.db.prepare('SELECT COUNT(*) AS n FROM relay_spent_tokens').get().n } catch { return 0 } }
 
 let forwarded
 function env(mode, extra = {}) {
@@ -43,7 +41,7 @@ const post = (headers = {}) => new Request('https://relay.example.com/relay', {
   method: 'POST', headers: { 'content-type': 'message/ohttp-req', ...headers }, body: new Uint8Array([1, 2, 3]),
 })
 
-beforeEach(resetKeyCache)
+beforeEach(() => { resetKeyCache(); resetTables() })
 
 test('off and observe never refuse, with or without a token', async () => {
   for (const mode of ['off', 'observe']) {
@@ -65,7 +63,7 @@ test('enforce: a valid token passes once; missing, forged, unknown-key and repla
   assert.equal((await relay.fetch(post({ 'x-columbia-token': await token(pair.privateKey, 'u'.repeat(32)) }), e)).status, 401, 'unknown key')
   assert.equal((await relay.fetch(post({ 'x-columbia-token': 'PrivateToken !!' }), e)).status, 401, 'malformed')
   assert.equal(forwarded, 1)
-  assert.equal(e.SPENT_DB.rows.size, 1)
+  assert.equal(spentRows(e.SPENT_DB), 1)
 })
 
 test('marked: only token-capable clients (fixed User-Agent) are held to a token', async () => {
@@ -81,7 +79,7 @@ test('a verified token passes when the spend store or the key fetch is down; obs
   resetKeyCache()
   const issuerDown = env('enforce', { ISSUER: { fetch: async () => new Response(null, { status: 503 }) } })
   assert.equal((await relay.fetch(post({ 'x-columbia-token': await token() }), issuerDown)).status, 200)
-  assert.equal(issuerDown.SPENT_DB.rows.size, 0)
+  assert.equal(spentRows(issuerDown.SPENT_DB), 0)
 })
 
 test('a failed key refresh keeps verifying with the keys already held', async () => {
@@ -98,13 +96,50 @@ test('an oversized request is refused before its token is spent', async () => {
   const req = new Request('https://relay.example.com/relay', { method: 'POST',
     headers: { 'content-type': 'message/ohttp-req', 'x-columbia-token': await token() }, body: new Uint8Array(70000) })
   assert.equal((await relay.fetch(req, e)).status, 413)
-  assert.equal(e.SPENT_DB.rows.size, 0)
+  assert.equal(spentRows(e.SPENT_DB), 0)
 })
 
-test('pruning drops nullifiers older than every token they could match', async () => {
-  const db = memoryDB(), now = Date.now()
-  db.rows.set('old', now - SPENT_RETENTION_MS - 1)
-  db.rows.set('new', now)
-  await pruneSpent(db, now)
-  assert.deepEqual([...db.rows.keys()], ['new'])
+const DAY = 86400000
+const publishing = (...ids) => ({ fetch: async () => Response.json({ keys: ids.map((keyId) => ({ epoch: 1, keyId, publicKeySpki: spki })) }) })
+
+test('a spent token is still a replay 16 days later while its key is published', async () => {
+  const e = env('enforce'), good = await token()
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': good }), e)).status, 200)
+  await pruneSpent(e, Date.now() + 16 * DAY)
+  assert.equal(spentRows(e.SPENT_DB), 1)
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': good }), e)).status, 401)
+  assert.equal(forwarded, 1)
+})
+
+test('a key the issuer stops publishing is fenced for good before its spend rows are dropped', async () => {
+  const e = env('enforce'), good = await token()
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': good }), e)).status, 200)
+  e.ISSUER = publishing('n'.repeat(32))
+  await pruneSpent(e)
+  assert.equal(spentRows(e.SPENT_DB), 0)
+  assert.deepEqual(e.SPENT_DB.db.prepare('SELECT keyId FROM relay_retired_keys').all().map((r) => r.keyId), [KEY_ID])
+  // The same key material published again cannot revive the token, or mint new spends.
+  e.ISSUER = publishing(KEY_ID)
+  resetKeyCache()
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': good }), e)).status, 401)
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': await token() }), e)).status, 401)
+  assert.equal(forwarded, 1)
+})
+
+test('with the issuer unreadable or publishing no keys, pruning drops nothing', async () => {
+  const e = env('enforce')
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': await token() }), e)).status, 200)
+  for (const issuer of [{ fetch: async () => new Response(null, { status: 503 }) }, publishing()]) {
+    await pruneSpent({ ...e, ISSUER: issuer }, Date.now() + 400 * DAY)
+    assert.equal(spentRows(e.SPENT_DB), 1)
+  }
+})
+
+test('a spend table from before keyIds were recorded is upgraded in place, and its rows are kept', async () => {
+  const e = env('enforce')
+  e.SPENT_DB.db.exec("CREATE TABLE relay_spent_tokens (nullifier TEXT PRIMARY KEY, spentAt INTEGER NOT NULL); INSERT INTO relay_spent_tokens VALUES ('legacy', 1)")
+  assert.equal((await relay.fetch(post({ 'x-columbia-token': await token() }), e)).status, 200)
+  e.ISSUER = publishing('n'.repeat(32))
+  await pruneSpent(e)
+  assert.deepEqual(e.SPENT_DB.db.prepare('SELECT nullifier FROM relay_spent_tokens').all().map((r) => r.nullifier), ['legacy'])
 })

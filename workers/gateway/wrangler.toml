@@ -23,6 +23,14 @@ service = "columbia-commons"
 # binding = "INGEST"
 # service = "<your ingest Worker>"
 
+# Optional, with INGEST: the ceiling on sealed analytics, which reach the ingest
+# with no client IP to rate-limit by. One shared key, counted per location.
+# Without it, each isolate allows INGEST_SEALED_PER_MIN (default 600).
+# [[ratelimits]]
+# name = "INGEST_RATE_LIMITER"
+# namespace_id = "1002"
+# simple = { limit = 2000, period = 60 }
+
 [observability]
 enabled = true
 
