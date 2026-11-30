@@ -1,2 +1,5 @@
 # Test-only self-signed key for the 127.0.0.1 mock gateway in ohttp-relay/test.mjs.
 ohttp-relay/test.mjs:private-key:21
+# False positive in history: "token-issuer node:20.18.1-alpine" in a docker command (token-issuer/README.md).
+00a89cd9dff7496734320aa89e8fb0d5ab8b9781:token-issuer/README.md:generic-api-key:292
+6a10a12a3a9511e5cfa323fc6c652bd66defce12:token-issuer/README.md:generic-api-key:292
