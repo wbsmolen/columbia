@@ -4,6 +4,7 @@ Notable changes to Columbia. Published releases and their exact tags are listed 
 
 ## Unreleased
 
+- Commons `/v1/read` shares `/api/user_data_by_account_ids?ids=…` (commenter profile pictures, one batch per thread) on the slow TTL, so signed-out lookups go through the budget governor.
 - Commons `/v1/read` accepts `geo_filter`, so a region-free r/popular read (`g=GLOBAL&geo_filter=GLOBAL`) is shared like any other read instead of being refused with `400`.
 - The relay can check issuer tokens in stages (`CLIENT_AUTH_MODE`: `off`, `observe`, `marked`, `enforce`); see `workers/shared/client-auth.js`. The gateway can hand analytics to an ingest service binding. Invocation logs are off on every Worker.
 - The gateway Worker follows upstream redirects itself, one hop at a time, and holds every hop to `ALLOWED_TARGET_ORIGINS`. It used to check only the first host. A redirect to the host just fetched or to an allowed origin is followed, up to 10 hops, and `Authorization` and `Cookie` are dropped when the host changes. A redirect anywhere else is never fetched: the client gets an inner `500` (`reason=redirect_forbidden` in the log), which clients treat like any failed upstream read. Before, that redirect's target page came back as an inner `200`. A path that would move the request to another host (`@host/…`) is refused with `403`. The log line counts redirects followed (`redirects`). The Go gateway gets the same policy through its client's `CheckRedirect`.

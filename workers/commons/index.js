@@ -27,11 +27,12 @@ const READ_PATHS = [
   /^\/duplicates\/[a-z0-9]{1,13}$/,
   /^\/api\/morechildren$/,
   /^\/subreddits\/popular$/,
+  /^\/api\/user_data_by_account_ids$/,
 ]
-const READ_PARAMS = new Set(['limit', 'after', 'before', 'count', 'sr_detail', 'raw_json', 't', 'g', 'geo_filter', 'sort', 'comment', 'context', 'depth', 'api_type', 'link_id', 'children', 'limit_children', 'show'])
+const READ_PARAMS = new Set(['limit', 'after', 'before', 'count', 'sr_detail', 'raw_json', 't', 'g', 'geo_filter', 'sort', 'comment', 'context', 'depth', 'api_type', 'link_id', 'children', 'limit_children', 'show', 'ids'])
 const READ_VALUE_RE = /^[A-Za-z0-9_,.-]{1,2000}$/
-// Community info, rules and wiki pages change rarely.
-const SLOW_READ_RE = /\/about(\/rules)?$|\/wiki\/|^\/subreddits\//
+// Community info, rules, wiki pages and profile pictures change rarely.
+const SLOW_READ_RE = /\/about(\/rules)?$|\/wiki\/|^\/subreddits\/|^\/api\/user_data_by_account_ids$/
 
 const cache = new Map()
 const inflight = new Map()
