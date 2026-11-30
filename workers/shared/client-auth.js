@@ -15,7 +15,6 @@
 const PREFIX = /^(PrivateToken|Bearer)\s+/i
 const KEYS_TTL_MS = 300000
 const KEYS_RETRY_MS = 30000
-export const SPENT_RETENTION_MS = 15 * 86400000 // two live epochs of 7 days, plus margin
 
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const b64url = (s) => b64(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '='))
@@ -35,7 +34,7 @@ export function parseToken(header) {
 let keys = { at: 0, byId: new Map() }
 export function resetKeyCache() { keys = { at: 0, byId: new Map() } }
 
-async function loadKeys(env) {
+async function fetchKeys(env) {
   const resp = await env.ISSUER.fetch('https://issuer.internal/issuer-keys')
   if (!resp.ok) throw new Error('issuer_keys_' + resp.status)
   const body = await resp.json()
@@ -44,8 +43,9 @@ async function loadKeys(env) {
     if (typeof k.keyId !== 'string' || typeof k.publicKeySpki !== 'string') continue
     byId.set(k.keyId, await crypto.subtle.importKey('spki', b64(k.publicKeySpki), { name: 'RSA-PSS', hash: 'SHA-384' }, false, ['verify']))
   }
-  keys = { at: Date.now(), byId }
+  return byId
 }
+async function loadKeys(env) { keys = { at: Date.now(), byId: await fetchKeys(env) } }
 
 // A failed refresh keeps the keys already held (retrying after KEYS_RETRY_MS) and
 // throws only when none are held at all.
@@ -60,18 +60,43 @@ async function keyFor(env, keyId) {
   return keys.byId.get(keyId)
 }
 
+// Spend rows are kept for as long as their signing key is accepted: a token never
+// expires while its key is published (the legacy single key never retires), so a
+// row aged out by date alone would let that token spend again. A key's rows are
+// dropped only once the issuer no longer publishes it, and only after its keyId
+// (a digest of the key material) is fenced for good in relay_retired_keys, so the
+// same key published again cannot revive a spent token.
 let tableReady = false
-async function spend(db, nullifier, now) {
-  if (!tableReady) {
-    await db.prepare('CREATE TABLE IF NOT EXISTS relay_spent_tokens (nullifier TEXT PRIMARY KEY, spentAt INTEGER NOT NULL)').run()
-    tableReady = true
-  }
-  const { meta } = await db.prepare('INSERT INTO relay_spent_tokens (nullifier, spentAt) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(nullifier, now).run()
+async function ready(db) {
+  if (tableReady) return
+  await db.prepare('CREATE TABLE IF NOT EXISTS relay_spent_tokens (nullifier TEXT PRIMARY KEY, spentAt INTEGER NOT NULL, keyId TEXT)').run()
+  // Tables made before keyId was recorded; their older rows keep a NULL keyId and are never pruned.
+  await db.prepare('ALTER TABLE relay_spent_tokens ADD COLUMN keyId TEXT').run().catch(() => {})
+  await db.prepare('CREATE TABLE IF NOT EXISTS relay_retired_keys (keyId TEXT PRIMARY KEY, retiredAt INTEGER NOT NULL)').run()
+  tableReady = true
+}
+export function resetTables() { tableReady = false }
+
+// One statement: false when the nullifier is already spent or its key is retired.
+async function spend(db, nullifier, keyId, now) {
+  await ready(db)
+  const { meta } = await db.prepare('INSERT INTO relay_spent_tokens (nullifier, spentAt, keyId) SELECT ?, ?, ? ' +
+    'WHERE NOT EXISTS (SELECT 1 FROM relay_retired_keys WHERE keyId = ?) ON CONFLICT DO NOTHING').bind(nullifier, now, keyId, keyId).run()
   return meta.changes === 1
 }
 
-export async function pruneSpent(db, now = Date.now()) {
-  await db.prepare('DELETE FROM relay_spent_tokens WHERE spentAt < ?').bind(now - SPENT_RETENTION_MS).run()
+// Retires every keyId with spend rows that the issuer no longer publishes, then
+// drops those rows. If the issuer's keys can't be read, or it publishes none,
+// nothing is retired or dropped.
+// ponytail: two full scans a day; index keyId if the table grows past millions of rows.
+export async function pruneSpent(env, now = Date.now()) {
+  const published = await fetchKeys(env).catch(() => new Map())
+  if (!published.size) return
+  const db = env.SPENT_DB
+  await ready(db)
+  await db.prepare('INSERT INTO relay_retired_keys (keyId, retiredAt) SELECT DISTINCT keyId, ? FROM relay_spent_tokens ' +
+    'WHERE keyId IS NOT NULL AND keyId NOT IN (SELECT value FROM json_each(?)) ON CONFLICT DO NOTHING').bind(now, JSON.stringify([...published.keys()])).run()
+  await db.prepare('DELETE FROM relay_spent_tokens WHERE keyId IN (SELECT keyId FROM relay_retired_keys)').run()
 }
 
 // 'absent' | 'valid' | 'invalid' | 'replay' | 'unavailable'. 'unavailable' means the
@@ -90,7 +115,7 @@ export async function checkToken(request, env, now = Date.now()) {
   if (!ok) return 'invalid'
   if (!env.SPENT_DB) return 'unavailable'
   try {
-    return (await spend(env.SPENT_DB, hex(await crypto.subtle.digest('SHA-256', token.signature)), now)) ? 'valid' : 'replay'
+    return (await spend(env.SPENT_DB, hex(await crypto.subtle.digest('SHA-256', token.signature)), token.keyId, now)) ? 'valid' : 'replay'
   } catch { return 'unavailable' }
 }
 
