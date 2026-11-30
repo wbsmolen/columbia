@@ -123,6 +123,9 @@ test('/v1/read shares any public read, keyed regardless of query order', async (
   const global = await get(w, {}, newCtx(), '/v1/read/r/popular/hot?limit=25&sr_detail=true&g=GLOBAL&geo_filter=GLOBAL&raw_json=1')
   assert.equal(global.status, 200)
   assert.equal(calls[3].url, 'https://oauth.reddit.com/r/popular/hot?g=GLOBAL&geo_filter=GLOBAL&limit=25&raw_json=1&sr_detail=true')
+  // Commenter profile pictures: one sorted batch of account ids per thread.
+  assert.equal((await get(w, {}, newCtx(), '/v1/read/api/user_data_by_account_ids?ids=t2_a1,t2_b2,t2_c3')).status, 200)
+  assert.equal(calls[4].url, 'https://oauth.reddit.com/api/user_data_by_account_ids?ids=t2_a1%2Ct2_b2%2Ct2_c3')
   // Community info stays fresh for an hour, not 5 minutes.
   now += 30 * 60 * 1000
   assert.equal((await get(w, {}, newCtx(), '/v1/read/r/askreddit/about?raw_json=1')).headers.get('x-cache'), 'HIT')
@@ -130,7 +133,7 @@ test('/v1/read shares any public read, keyed regardless of query order', async (
     '/v1/read/r/pics/hot?limit=1&limit=2', '/v1/read/r/pics/hot?after=a%20b', '/v1/read/comments/abc/x']) {
     assert.equal((await get(w, {}, newCtx(), bad)).status, 400, bad)
   }
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 5)
 })
 
 test('fresh=1 takes a copy up to 30 s old, else reads Reddit, and keeps the copy when refused', async () => {
