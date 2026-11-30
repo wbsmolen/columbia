@@ -137,7 +137,8 @@ func TestRedirectOffAllowListIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded, err := ohttp.BinaryRequest(*httpRequest).Marshal()
+		binaryRequest := ohttp.BinaryRequest(*httpRequest)
+		encoded, err := binaryRequest.Marshal()
 		if err != nil {
 			t.Fatal(err)
 		}
