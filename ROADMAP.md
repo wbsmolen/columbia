@@ -26,19 +26,21 @@ Legend: ✅ done, 🟡 partial, ⬜ not started, 💲 has a recurring cost, 🔗
 ## Remaining work
 
 ### (a) Relay as a maintained edge worker, for global POPs ✅ (one operator)
-`workers/relay` runs the relay on Cloudflare Workers with bounded buffering, cancellation, staged token admission (`CLIENT_AUTH_MODE`: off, observe, marked, enforce) and an atomic D1 spend store. The gateway, commons and issuer run there too (`workers/`). One account runs all of them, so this is a single operator: the relay and gateway are separate Workers joined by a service binding, not separate trust domains. Running the relay under a second, independent operator is still open.
+`workers/relay` runs the relay on Cloudflare Workers with bounded buffering, cancellation, staged token admission (`CLIENT_AUTH_MODE`: off, observe, marked, enforce) and an atomic D1 spend store. Deployments move through these stages in order. The gateway, commons and issuer run there too (`workers/`). One account runs all of them, so this is a single operator: the relay and gateway are separate Workers joined by a service binding, not separate trust domains. Running the relay under a second, independent operator is still open.
 
 ### (b) Confidential-compute gateway on SEV-SNP ⬜🔗💲
-Run the gateway in an AMD SEV-SNP confidential VM so the host and operator cannot read gateway memory. That closes the gap where the operator could otherwise read decrypted content or the HPKE key out of the process. Confidential SKUs cost more and usually do not scale to zero, so budget the always-on floor accordingly.
+Run the gateway in an AMD SEV-SNP confidential VM so the host and operator cannot read gateway memory. That closes the gap where the operator could otherwise read decrypted content or the HPKE key out of the process. Confidential SKUs cost more and usually do not scale to zero, so budget the always-on floor accordingly. Not scheduled: it needs an always-on confidential VM budget, or another operator who runs one.
 
 ### (c) Client-side attestation verifier ⬜🔗
-Make verification mean attested, not just pinned. The client fetches the gateway's platform attestation (a DCAP quote or an MAA JWT), validates the signature chain to the hardware root, checks the launch measurement against a pinned known-good value, and only then trusts the channel. Depends on (b).
+Make verification mean attested, not just pinned. The client fetches the gateway's platform attestation (a DCAP quote or an MAA JWT), validates the signature chain to the hardware root, checks the launch measurement against a pinned known-good value, and only then trusts the channel. Depends on (b), so it isn't scheduled either.
 
 ### (d) Secure key release ⬜🔗💲
-Keep the HPKE seed in an HSM with a release policy that only hands it to the gateway against a valid attestation matching the expected measurement, so the operator never holds the key. Depends on (b) and (c).
+Keep the HPKE seed in an HSM with a release policy that only hands it to the gateway against a valid attestation matching the expected measurement, so the operator never holds the key. Depends on (b) and (c), and needs an HSM budget; not scheduled.
 
 ### (e) Key consistency (RFC 9540) ⬜🔗
 Stop per-user key targeting, where a gateway hands one client a unique key to deanonymize them. Publish the key config through an RFC 9540 discovery mechanism and have clients cross-check the served key against an independent consistency source. Pinning catches a change; this catches per-user divergence.
+
+This is the realistic next decentralization step, because its first part needs no new infrastructure. Planned: a gateway that can serve two key configs during a rotation, clients that pin a small set of key configs instead of one, and a published key-config fingerprint that anyone can compare with what the gateway serves. A fully independent consistency source is still open.
 
 ### (f) CDN in front of the cache tier ⬜💲
 The commons cache already emits CDN-ready headers. Put a CDN in front so public content is edge-cached globally and the cache tier only sees origin-shield traffic. It serves identical public content, so there's no per-user signal to leak.
@@ -50,6 +52,8 @@ Shared issuer and relay state are implemented as separate optional Azure Table a
 
 Spend rows deliberately have no automatic TTL or capacity eviction. Safe cleanup requires a permanent retirement fence for the actual signing-key material: aging an epoch number alone must not permit a reused key to revive a spent token. The Workers relay has that fence: it drops a key's spend rows only after the issuer stops publishing the key, and first records the key ID (a digest of the public key) in `relay_retired_keys`, which refuses that key for good. With the legacy single signing key nothing retires, so its rows are kept. Storage growth under one long-lived key, and the Node relay's retention, remain open work.
 
+Planned: the Workers issuer rotates its signing key every epoch on a schedule, generating the next key itself, so keys retire without a manual step and their spend rows can be dropped behind the existing fence.
+
 ### (h) Retries and resilience 🟡
 The relay pools its gateway connections and bounds response memory, cancels outbound work when a caller disconnects, and returns one terminal outcome. It does **not** automatically replay ciphertext after a reset: a lost response may follow a committed inner write, and buffering the ciphertext does not make replay safe. The caller knows the inner method and owns any retry decision. This supersedes the v1.4.4 one-shot reused-socket retry.
 
@@ -59,3 +63,9 @@ Still open: method-aware client retry/backoff budgets and circuit breakers for s
 
 ### (i) Reproducible builds and a public transparency log ⬜🔗
 This is the verify-don't-trust end state. Make the gateway build reproducible, so anyone can rebuild the exact image and get the same digest and measurement, and publish each measurement to an append-only public log, so a pinned or attested measurement maps back to public, auditable source. Vendoring the gateway at a pinned commit is the prerequisite; the reproducibility and the log aren't built yet.
+
+### (j) Secret and code scanning in CI ⬜
+Add gitleaks secret scanning and CodeQL code scanning to the CI workflow, so a leaked credential or a common bug class fails a pull request before it merges.
+
+### (k) Count-only service counters ⬜
+Record aggregate, label-only counters (route, status class, cache result, token admission result) with Workers Analytics Engine, so operators can watch rates and set alerts without turning on logs. Counters carry no IP, identifier, header or content, in keeping with RED-only observability.
