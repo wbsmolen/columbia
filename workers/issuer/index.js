@@ -11,8 +11,8 @@ import { createEpochKeyProvider, blindSign } from '../../token-issuer/epoch-keys
 import { createIssuerState, memoryDeviceBackend, StateUnavailable } from '../../token-issuer/state-store.js';
 
 const RSA_MODULUS_BITS = 2048;
-const ROUTES = ['/health', '/issuer-keys', '/issue'];
-const REASONS = ['bad_json', 'missing_keyid', 'bad_batch_size', 'attest_failed', 'client_data_binding_failed', 'quota_exceeded', 'bad_blinded_type', 'bad_blinded_len', 'no_signing_key', 'blind_sign_error', 'state_unavailable', 'unhandled'];
+const ROUTES = ['/health', '/issuer-keys', '/issue', 'scheduled'];
+const REASONS = ['rotate_failed', 'bad_json', 'missing_keyid', 'bad_batch_size', 'attest_failed', 'client_data_binding_failed', 'quota_exceeded', 'bad_blinded_type', 'bad_blinded_len', 'no_signing_key', 'blind_sign_error', 'state_unavailable', 'unhandled'];
 const FAILURES = ['configuration', 'client_data', 'proof_format', 'unknown_device_key', 'state_unavailable', 'key_binding', 'counter', 'expired_epoch', 'quota', 'environment', 'app_identity', 'assertion_signature', 'certificate_chain', 'nonce_binding', 'verification'];
 
 export function safeLogFields(fields, maxTokens = 64) {
@@ -109,6 +109,82 @@ export function d1DeviceBackend(db, { salt } = {}) {
   };
 }
 
+// Epoch signing keys the issuer generates itself (ISSUER_KEY_ROTATION_EPOCH), one row per
+// epoch in issuer_epoch_keys (migrations/), sealed with AES-256-GCM under the ISSUER_KEY_KEK
+// secret (32 random bytes, base64). The epoch is the additional data, so a row copied to
+// another epoch fails to open. Stored as base64(iv || ciphertext); WebCrypto only.
+// ponytail: one KEK, no key ID; rotating it means re-sealing the (at most three) live rows.
+const subtle = crypto.webcrypto.subtle;
+const sealedAs = epoch => new TextEncoder().encode(`columbia-issuer-epoch-key/v1/${epoch}`);
+const kekBytes = b64 => Buffer.from(b64 || '', 'base64');
+const importKek = b64 => subtle.importKey('raw', kekBytes(b64), 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+export async function wrapEpochKey(kek, epoch, pkcs8) {
+  const iv = crypto.randomBytes(12);
+  const sealed = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: sealedAs(epoch) }, kek, pkcs8);
+  return Buffer.concat([iv, Buffer.from(sealed)]).toString('base64');
+}
+
+export async function unwrapEpochKey(kek, epoch, wrapped) {
+  const bytes = Buffer.from(wrapped, 'base64');
+  return Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: sealedAs(epoch) },
+    kek, bytes.subarray(12)));
+}
+
+// The sealed key for `epoch`, generated on first use. Rows are written once and never
+// updated, so racing callers (two cron runs, a cron run and a request) converge on
+// whichever insert landed first.
+async function storedEpochKey(db, kek, epoch, now) {
+  const read = () => db.prepare('SELECT wrapped FROM issuer_epoch_keys WHERE epoch = ?').bind(epoch).first('wrapped');
+  const found = await read();
+  if (found) return found;
+  const pair = await subtle.generateKey({ name: 'RSA-PSS', modulusLength: RSA_MODULUS_BITS,
+    publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-384' }, true, ['sign', 'verify']);
+  const wrapped = await wrapEpochKey(kek, epoch, await subtle.exportKey('pkcs8', pair.privateKey));
+  await db.prepare('INSERT INTO issuer_epoch_keys (epoch, wrapped, createdAt) VALUES (?, ?, ?) ON CONFLICT (epoch) DO NOTHING')
+    .bind(epoch, wrapped, now).run();
+  return read();
+}
+
+// Serves {current, previous} from D1 through the same manifest provider an explicit
+// ISSUER_EPOCH_KEYS_JSON uses (validation, import, liveness). Epochs before `firstEpoch`
+// are signed by the legacy ISSUER_SIGNING_KEY, so the first generated epoch publishes
+// {previous = legacy, current = generated} and tokens banked under the legacy key keep
+// verifying until the epoch after it begins. A missing current or previous key is
+// generated here too, so a missed cron run delays nothing.
+function rotatingKeyProvider({ db, kekB64, firstEpoch, legacy, legacySigningKey, currentEpoch, now }) {
+  const generated = epoch => epoch >= firstEpoch || !legacySigningKey;
+  // A settled provider for one current epoch; shared as a value, never as a promise.
+  let held = null;
+  async function provider() {
+    const epoch = currentEpoch();
+    if (!generated(epoch)) return legacy;
+    if (held?.epoch === epoch) return held.provider;
+    const kek = await importKek(kekB64);
+    const keys = [];
+    for (const id of [epoch, epoch - 1]) {
+      keys.push({ epoch: id, privateKey: generated(id)
+        ? (await unwrapEpochKey(kek, id, await storedEpochKey(db, kek, id, now()))).toString('base64')
+        : legacySigningKey });
+    }
+    const fresh = createEpochKeyProvider({ manifestJSON: JSON.stringify({ version: 1, keys }), currentEpoch });
+    await Promise.all(keys.map(k => fresh.keysForEpoch(k.epoch)));
+    held = { epoch, provider: fresh };
+    return fresh;
+  }
+  return {
+    async keysForEpoch(epoch) { return (await provider()).keysForEpoch(epoch); },
+    // Cron: make the current and next epochs' keys ahead of the boundary, and drop
+    // rows no longer live (relays fence retired key IDs themselves).
+    async rotate() {
+      const epoch = currentEpoch();
+      const kek = await importKek(kekB64);
+      for (const id of [epoch, epoch + 1]) if (generated(id)) await storedEpochKey(db, kek, id, now());
+      await db.prepare('DELETE FROM issuer_epoch_keys WHERE epoch < ?').bind(epoch - 1).run();
+    },
+  };
+}
+
 // Builds the issuer from Worker bindings, validating config the way server.js
 // does at startup. ISSUER_DB (D1) replaces ISSUER_STATE_CONNECTION_STRING.
 export function createIssuer(env, { now = Date.now } = {}) {
@@ -128,8 +204,21 @@ export function createIssuer(env, { now = Date.now } = {}) {
     salt, quota: QUOTA,
   });
   const currentEpoch = () => Math.floor(now() / 1000 / EPOCH_SECONDS);
-  const keys = createEpochKeyProvider({ legacySigningKeyB64: env.ISSUER_SIGNING_KEY || '',
+  // Unset keeps the operator-supplied keys (legacy key or explicit manifest); the cron then does nothing.
+  const ROTATION_EPOCH = env.ISSUER_KEY_ROTATION_EPOCH;
+  if (ROTATION_EPOCH !== undefined) {
+    if (!/^\d+$/.test(ROTATION_EPOCH) || !Number.isSafeInteger(Number(ROTATION_EPOCH))) throw new Error('issuer_key_rotation_epoch_invalid');
+    if (env.ISSUER_EPOCH_KEYS_JSON !== undefined) throw new Error('issuer_key_source_conflict');
+    if (!env.ISSUER_DB) throw new Error('issuer_key_rotation_requires_d1');
+    if (kekBytes(env.ISSUER_KEY_KEK).length !== 32) throw new Error('issuer_key_kek_invalid');
+  }
+  const legacy = createEpochKeyProvider({ legacySigningKeyB64: env.ISSUER_SIGNING_KEY || '',
     manifestJSON: env.ISSUER_EPOCH_KEYS_JSON, currentEpoch });
+  let keys = legacy;
+  if (ROTATION_EPOCH !== undefined) {
+    keys = rotatingKeyProvider({ db: env.ISSUER_DB, kekB64: env.ISSUER_KEY_KEK, firstEpoch: Number(ROTATION_EPOCH),
+      legacy, legacySigningKey: env.ISSUER_SIGNING_KEY || '', currentEpoch, now });
+  }
 
   const log = fields => console.log(JSON.stringify({ ts: new Date().toISOString(), ...safeLogFields(fields, MAX_TOKENS) }));
   const empty = (status, headers) => new Response(null, { status, headers });
@@ -248,6 +337,15 @@ export function createIssuer(env, { now = Date.now } = {}) {
 
   return {
     state,
+    async rotate() {
+      if (!keys.rotate) return;
+      const start = Date.now();
+      try { await keys.rotate(); } catch (e) {
+        log({ route: 'scheduled', status: 500, reason: 'rotate_failed', durationMs: Date.now() - start });
+        throw e;
+      }
+      log({ route: 'scheduled', status: 200, epoch: currentEpoch(), durationMs: Date.now() - start });
+    },
     async fetch(request) {
       const start = Date.now();
       const url = new URL(request.url);
@@ -296,5 +394,10 @@ export default {
   fetch(request, env) {
     issuer ??= createIssuer(env);
     return issuer.fetch(request);
+  },
+  // Pre-generates the next epoch key (ISSUER_KEY_ROTATION_EPOCH); a no-op otherwise.
+  async scheduled(controller, env) {
+    issuer ??= createIssuer(env);
+    await issuer.rotate();
   },
 };

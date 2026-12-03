@@ -52,7 +52,7 @@ Shared issuer and relay state are implemented as separate optional Azure Table a
 
 Spend rows deliberately have no automatic TTL or capacity eviction. Safe cleanup requires a permanent retirement fence for the actual signing-key material: aging an epoch number alone must not permit a reused key to revive a spent token. The Workers relay has that fence: it drops a key's spend rows only after the issuer stops publishing the key, and first records the key ID (a digest of the public key) in `relay_retired_keys`, which refuses that key for good. With the legacy single signing key nothing retires, so its rows are kept. Storage growth under one long-lived key, and the Node relay's retention, remain open work.
 
-Planned: the Workers issuer rotates its signing key every epoch on a schedule, generating the next key itself, so keys retire without a manual step and their spend rows can be dropped behind the existing fence.
+The Workers issuer can rotate its signing key every epoch on a schedule (`ISSUER_KEY_ROTATION_EPOCH`), generating the next key itself and keeping it in D1 sealed under a key-encryption key, so keys retire without a manual step and their spend rows are dropped behind the existing fence. The Node issuer still takes its keys from the operator.
 
 ### (h) Retries and resilience 🟡
 The relay pools its gateway connections and bounds response memory, cancels outbound work when a caller disconnects, and returns one terminal outcome. It does **not** automatically replay ciphertext after a reset: a lost response may follow a committed inner write, and buffering the ciphertext does not make replay safe. The caller knows the inner method and owns any retry decision. This supersedes the v1.4.4 one-shot reused-socket retry.
