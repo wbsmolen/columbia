@@ -1,7 +1,7 @@
 # Columbia token issuer (Privacy Pass Attester + Issuer) on Workers.
 # Deployment-specific values are Worker secrets, never committed to this public repo:
 #   ISSUER_SIGNING_KEY, ISSUER_STATE_SALT, APPLE_TEAM_ID, APPLE_BUNDLE_ID,
-#   APPLE_APP_ATTEST_ROOT_CA_PEM_B64, REQUIRE_FDID
+#   APPLE_APP_ATTEST_ROOT_CA_PEM_B64, REQUIRE_FDID, ISSUER_KEY_KEK
 # Everything else uses the token-issuer defaults (token-issuer/README.md).
 name = "columbia-issuer"
 main = "index.js"
@@ -13,11 +13,19 @@ preview_urls = false
 [vars]
 FDID_GATED_HOST_SUFFIX = ".workers.dev"
 REQUIRE_DURABLE_STATE = "1"
+# Scheduled key rotation (index.js): the first epoch whose signing key the issuer
+# generates itself, sealed in D1 under the ISSUER_KEY_KEK secret (32 random bytes,
+# base64). Earlier epochs keep ISSUER_SIGNING_KEY. Apply migrations/ first.
+# ISSUER_KEY_ROTATION_EPOCH = "0"
 
 [[d1_databases]]
 binding = "ISSUER_DB"
 database_name = "columbia-issuer-state"
 database_id = "00000000-0000-0000-0000-000000000000" # set in your deploy config
+
+# Makes the next epoch's key well before each boundary; a no-op without rotation.
+[triggers]
+crons = ["23 */6 * * *"]
 
 [observability]
 enabled = true

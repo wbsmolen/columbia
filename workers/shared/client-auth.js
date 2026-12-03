@@ -47,17 +47,23 @@ async function fetchKeys(env) {
 }
 async function loadKeys(env) { keys = { at: Date.now(), byId: await fetchKeys(env) } }
 
-// A failed refresh keeps the keys already held (retrying after KEYS_RETRY_MS) and
-// throws only when none are held at all.
+// A failed refresh keeps the keys already held (retrying after KEYS_RETRY_MS, marked
+// `down` until a refresh succeeds) and throws only when none are held at all.
 async function keyFor(env, keyId) {
   const age = Date.now() - keys.at
-  if (age > KEYS_TTL_MS || (!keys.byId.has(keyId) && age > KEYS_RETRY_MS)) {
+  if (age > KEYS_TTL_MS || (keyId && !keys.byId.has(keyId) && age > KEYS_RETRY_MS)) {
     try { await loadKeys(env) } catch (e) {
       if (!keys.byId.size) throw e
-      keys = { at: Date.now() - KEYS_TTL_MS + KEYS_RETRY_MS, byId: keys.byId }
+      keys = { at: Date.now() - KEYS_TTL_MS + KEYS_RETRY_MS, byId: keys.byId, down: true }
     }
   }
   return keys.byId.get(keyId)
+}
+
+// False while the issuer's keys can't be read: a client then can't mint a token either.
+async function issuerReachable(env) {
+  try { await keyFor(env) } catch { return false }
+  return !keys.down
 }
 
 // Spend rows are kept for as long as their signing key is accepted: a token never
@@ -101,8 +107,9 @@ export async function pruneSpent(env, now = Date.now()) {
 
 // 'absent' | 'valid' | 'invalid' | 'replay' | 'unavailable'. 'unavailable' means the
 // signature verified but its spend could not be recorded, or that the issuer's keys
-// have never been readable in this isolate. Both let the POST through: an issuer or
-// D1 outage must not take every Columbia read down with it.
+// have never been readable in this isolate. Both let the POST through, and so does
+// 'absent' while the issuer's keys can't be read (clientAuth): an issuer or D1 outage
+// must not take every Columbia read down with it.
 export async function checkToken(request, env, now = Date.now()) {
   const header = request.headers.get('x-columbia-token')
   if (!header) return 'absent'
@@ -125,8 +132,11 @@ export async function clientAuth(request, env) {
   const marked = !!env.MARKED_CLIENT_UA && request.headers.get('user-agent') === env.MARKED_CLIENT_UA
   if (mode === 'off') return { refuse: false, marked }
   const auth = await checkToken(request, env)
-  // A verified token whose spend went unrecorded still proves a genuine app: let it through.
-  const passes = auth === 'valid' || auth === 'unavailable'
   const enforced = mode === 'enforce' || (mode === 'marked' && marked)
-  return { refuse: enforced && !passes, auth, marked }
+  if (!enforced) return { refuse: false, auth, marked }
+  // A verified token whose spend went unrecorded still proves a genuine app: let it through.
+  if (auth === 'valid' || auth === 'unavailable') return { refuse: false, auth, marked }
+  // With the issuer unreachable, a token-less client is admitted as under observe.
+  if (auth === 'absent' && !(await issuerReachable(env))) return { refuse: false, auth, marked, issuer: 'down' }
+  return { refuse: true, auth, marked }
 }
