@@ -1,5 +1,5 @@
 // Relay client auth: token verification, spend-once and the staged modes.
-import { test, beforeEach } from 'node:test'
+import { test, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import relay from '../relay/index.js'
 import { DatabaseSync } from 'node:sqlite'
@@ -89,6 +89,31 @@ test('a failed key refresh keeps verifying with the keys already held', async ()
   up = false
   // The issuer is down: the keys already held still reject a token under another keyId.
   assert.equal((await relay.fetch(post({ 'x-columbia-token': await token(pair.privateKey, 'u'.repeat(32)) }), e)).status, 401)
+})
+
+test('with the issuer unreachable, token-less clients are admitted as under observe, and refused again once it is back', async () => {
+  // Never readable in this isolate.
+  for (const mode of ['enforce', 'marked']) {
+    resetKeyCache()
+    const e = env(mode, { ISSUER: { fetch: async () => new Response(null, { status: 503 }) } })
+    assert.equal((await relay.fetch(post({ 'user-agent': 'ExampleApp' }), e)).status, 200, mode)
+  }
+  // Readable, then a refresh fails: the held keys still verify tokens, and absent passes until it recovers.
+  resetKeyCache()
+  mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  try {
+    let up = true
+    const e = env('enforce', { ISSUER: { fetch: async () => up ? Response.json({ keys: [{ keyId: KEY_ID, publicKeySpki: spki }] }) : new Response(null, { status: 503 }) } })
+    assert.equal((await relay.fetch(post(), e)).status, 401, 'issuer up: absent refused')
+    up = false
+    mock.timers.tick(300001)
+    assert.equal((await relay.fetch(post(), e)).status, 200, 'issuer down: absent admitted')
+    assert.equal((await relay.fetch(post({ 'x-columbia-token': await token(pair.privateKey, 'u'.repeat(32)) }), e)).status, 401, 'tokens are still checked')
+    up = true
+    assert.equal((await relay.fetch(post(), e)).status, 200, 'down until the retry')
+    mock.timers.tick(30001)
+    assert.equal((await relay.fetch(post(), e)).status, 401, 'issuer back: absent refused')
+  } finally { mock.timers.reset() }
 })
 
 test('an oversized request is refused before its token is spent', async () => {
