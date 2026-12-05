@@ -121,14 +121,14 @@ export default {
       return new Response(null, { status: 413 })
     }
     // After the size checks, so an oversized request never burns its token.
-    const { refuse, auth, marked } = await clientAuth(request, env)
+    const { refuse, auth, marked, issuer } = await clientAuth(request, env)
     if (refuse) {
       log({ route: '/relay', status: 401, reason: 'client_auth', auth, marked, durationMs: Date.now() - start })
       return new Response(null, { status: 401 })
     }
     const headers = { 'content-type': 'message/ohttp-req' }
     if (env.RELAY_GATEWAY_SECRET) headers['x-columbia-relay-auth'] = env.RELAY_GATEWAY_SECRET
-    const resp = await forward(env, '/gateway', { method: 'POST', headers, body }, '/relay', start, request, { auth, marked })
+    const resp = await forward(env, '/gateway', { method: 'POST', headers, body }, '/relay', start, request, { auth, marked, issuer })
     if (resp.status === 200) return new Response(resp.body, { status: 200, headers: { 'content-type': 'message/ohttp-res' } })
     return resp
   },

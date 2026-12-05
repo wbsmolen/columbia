@@ -4,6 +4,8 @@ Notable changes to Columbia. Published releases and their exact tags are listed 
 
 ## Unreleased
 
+- The Workers issuer can rotate its signing key every epoch by itself. With `ISSUER_KEY_ROTATION_EPOCH` set, a cron generates the next epoch's RSA key ahead of the boundary and stores it in D1 (`issuer_epoch_keys`, `workers/issuer/migrations/0001_issuer_epoch_keys.sql`) sealed with AES-256-GCM under the `ISSUER_KEY_KEK` secret. Runs are idempotent: racing runs keep whichever key was inserted first. `/issuer-keys` serves `{current, previous}` from D1, built by the same manifest code an explicit `ISSUER_EPOCH_KEYS_JSON` goes through. Earlier epochs keep `ISSUER_SIGNING_KEY`, so the first rotation publishes that key as previous and tokens already minted under it keep working until the next boundary. Unset, nothing changes and the cron does nothing.
+- While the relay can't read the issuer's keys, a client without a token is let through in `marked` and `enforce`, as under `observe`, since it couldn't get a token either. The log line says `issuer: "down"`. Presented tokens are still checked against the keys already held.
 - Commons `/v1/read` shares `/api/user_data_by_account_ids?ids=…` (commenter profile pictures, one batch per thread) on the slow TTL, so signed-out lookups go through the budget governor.
 - Commons `/v1/read` accepts `geo_filter`, so a region-free r/popular read (`g=GLOBAL&geo_filter=GLOBAL`) is shared like any other read instead of being refused with `400`.
 - The relay can check issuer tokens in stages (`CLIENT_AUTH_MODE`: `off`, `observe`, `marked`, `enforce`); see `workers/shared/client-auth.js`. The gateway can hand analytics to an ingest service binding. Invocation logs are off on every Worker.
