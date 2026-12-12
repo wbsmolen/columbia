@@ -2,7 +2,15 @@
 
 Notable changes to Columbia. Published releases and their exact tags are listed on [GitHub Releases](https://github.com/wbsmolen/columbia/releases).
 
-## Unreleased
+## v1.9.0 - 2026-12-12
+
+### Upgrading the Workers
+
+- Copy the template changes into your private `wrangler.deploy.toml` files, keeping your existing IDs and hosts. Configure the relay’s `ISSUER` service and `SPENT_DB` database even if you leave token checks off. For scheduled rotation, apply the issuer D1 migration and set `ISSUER_KEY_KEK` before choosing a rotation epoch.
+- Both test suites now run before deployment. Commons deploys first, followed by the gateway, issuer and relay. A fresh relay needs both upstream services to exist.
+- The Oracle-specific deployment scripts have been removed. See the [portable deployment guide](deploy/README.md) for container and Workers setups.
+
+### Runtime changes
 
 - The Workers issuer can rotate its signing key every epoch by itself. With `ISSUER_KEY_ROTATION_EPOCH` set, a cron generates the next epoch's RSA key ahead of the boundary and stores it in D1 (`issuer_epoch_keys`, `workers/issuer/migrations/0001_issuer_epoch_keys.sql`) sealed with AES-256-GCM under the `ISSUER_KEY_KEK` secret. Runs are idempotent: racing runs keep whichever key was inserted first. `/issuer-keys` serves `{current, previous}` from D1, built by the same manifest code an explicit `ISSUER_EPOCH_KEYS_JSON` goes through. Earlier epochs keep `ISSUER_SIGNING_KEY`, so the first rotation publishes that key as previous and tokens already minted under it keep working until the next boundary. Unset, nothing changes and the cron does nothing.
 - While the relay can't read the issuer's keys, a client without a token is let through in `marked` and `enforce`, as under `observe`, since it couldn't get a token either. The log line says `issuer: "down"`. Presented tokens are still checked against the keys already held.
