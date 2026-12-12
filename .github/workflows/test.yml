@@ -9,6 +9,8 @@ on:
   push:
     branches: [main]
 
+# Actions are pinned to commit SHAs (the repo requires it); Dependabot keeps
+# the pins current.
 permissions:
   contents: read
 
@@ -16,8 +18,10 @@ jobs:
   gateway:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: ohttp-gateway/go.mod
       - run: go test ./...
@@ -30,8 +34,10 @@ jobs:
       matrix:
         dir: [ohttp-relay, token-issuer, commons-cache, workers, workers/issuer]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
       - name: npm test (node --test where there is no package.json)
