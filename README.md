@@ -139,19 +139,19 @@ The `401` comes before forwarding, so a client can resend the same request with 
 
 **Rotating the OHTTP key.** Clients pin the gateway's key config (typically its SHA-256, often with the bytes bundled), and the Worker gateway holds one key. A rotation therefore runs through a client release: generate the next key under a new key ID, ship a client that pins both configs and seals to the new one, teach the gateway to decapsulate either key ID, and retire the old key once no supported client uses it. Until then, a leaked key can't be swapped out without breaking pinned clients.
 
-**Deploying.** Deploy from a checkout, because the issuer Worker imports from `token-issuer/`:
+**Deploying.** Deploy from a checkout because the issuer Worker imports from `token-issuer/`. For a new installation, create the four local config copies described above before running these commands. Enter the actual resource IDs in the local copies before deploying. Existing installations should reuse their KV namespace and D1 databases. The issuer and relay can share one D1 database.
 
 ```sh
 cd workers && npm ci && (cd issuer && npm ci)
 npx wrangler login
 npx wrangler kv namespace create COMMONS_KV       # put the id in commons/wrangler.deploy.toml
-npx wrangler d1 create columbia-issuer-state      # put the id in issuer/wrangler.deploy.toml
+npx wrangler d1 create columbia-issuer-state      # set ISSUER_DB in issuer/ and SPENT_DB in relay/ using the returned ID
 npx wrangler secret put OHTTP_SK_HEX -c gateway/wrangler.deploy.toml
 npx wrangler secret put ISSUER_SIGNING_KEY -c issuer/wrangler.deploy.toml   # and the other issuer secrets
 npm run deploy
 ```
 
-`npm run deploy` runs the Workers tests, deploys commons, gateway and relay in that order so each service binding has a target, then tests and deploys the issuer. Attach custom domains (for example `relay.example.com`, `issuer.example.com`) in the Cloudflare dashboard. [`deploy/README.md`](./deploy/README.md) has more deployment notes. The relay and commons Workers can also use a separate egress origin through `EGRESS_RELAY_ORIGIN` and `EGRESS_COMMONS_ORIGIN`.
+`npm run deploy` runs both test suites before publishing any Worker. It deploys commons, gateway, issuer and finally relay. The relay needs both the gateway and issuer services on the first deployment. Attach custom domains (for example `relay.example.com`, `issuer.example.com`) in the Cloudflare dashboard. [`deploy/README.md`](./deploy/README.md) has more deployment notes. The relay and commons Workers can also use a separate egress origin through `EGRESS_RELAY_ORIGIN` and `EGRESS_COMMONS_ORIGIN`.
 
 ---
 

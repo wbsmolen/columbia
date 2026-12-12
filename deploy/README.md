@@ -13,15 +13,21 @@ the commons cache and token issuer.
 ## Cloudflare Workers
 
 `workers/` is the Workers port: `columbia-relay`, `columbia-gateway`, `columbia-commons`
-and `columbia-issuer`. Deploy from a machine signed in to wrangler (`npx wrangler login`):
+and `columbia-issuer`. First follow the [Workers setup](../README.md#cloudflare-workers).
+Each Worker needs its own ignored `wrangler.deploy.toml` with real resource IDs
+and hosts. The committed files are templates. Check both D1 bindings, `ISSUER_DB`
+on the issuer and `SPENT_DB` on the relay. If enabling scheduled key rotation,
+apply the issuer migration and configure the key-encryption secret first.
+
+Run the following from a checkout on a machine signed in to Wrangler.
 
 ```sh
 cd workers && npm ci && (cd issuer && npm ci) && npm run deploy
 ```
 
-That runs the Workers tests, then deploys commons, gateway and relay in binding order
-(relay calls gateway, gateway calls commons), then tests and deploys the issuer. Secrets
-are set once per Worker with `npx wrangler secret put` and are never committed.
+Both test suites run before the first deployment. Commons deploys before the
+gateway, and both gateway and issuer deploy before the relay that calls them.
+Set secrets for each Worker using its local config. Never commit them.
 
 There is no deploy workflow. `.github/workflows/test.yml` only runs the unit tests on
 pull requests and on main.
